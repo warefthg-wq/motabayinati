@@ -66,6 +66,12 @@ def init_db():
         question_id TEXT NOT NULL, correct INTEGER NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(user_id, question_id), FOREIGN KEY(user_id) REFERENCES users(id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(user_id) REFERENCES users(id))""")
     conn.commit()
     conn.close()
 
@@ -247,6 +253,45 @@ def profile():
 def leaderboard():
     users=db().execute("SELECT username,avatar,xp FROM users ORDER BY xp DESC, username ASC LIMIT 100").fetchall()
     return render_template("leaderboard.html",users=users)
+
+@app.route("/comments", methods=["GET", "POST"])
+def comments():
+    if request.method == "POST":
+        if not session.get("user_id"):
+            flash("سجّلي الدخول أولًا حتى تتمكني من كتابة تعليق.", "warning")
+            return redirect(url_for("login"))
+        content = request.form.get("content", "").strip()
+        if not content:
+            flash("اكتبي تعليقك أولًا.", "warning")
+        elif len(content) > 500:
+            flash("التعليق طويل جدًا. الحد الأقصى 500 حرف.", "danger")
+        else:
+            db().execute("INSERT INTO comments(user_id, content) VALUES(?, ?)",
+                         (session["user_id"], content))
+            db().commit()
+            flash("تم نشر تعليقك للجميع ✨", "success")
+            return redirect(url_for("comments"))
+    rows = db().execute("""
+        SELECT comments.id, comments.user_id, comments.content,
+               comments.created_at, users.username, users.avatar
+        FROM comments JOIN users ON users.id = comments.user_id
+        ORDER BY comments.id DESC LIMIT 200
+    """).fetchall()
+    return render_template("comments.html", comments=rows)
+
+@app.route("/comments/<int:comment_id>/delete", methods=["POST"])
+@login_required
+def delete_comment(comment_id):
+    comment = db().execute("SELECT user_id FROM comments WHERE id=?", (comment_id,)).fetchone()
+    if not comment:
+        flash("التعليق غير موجود.", "warning")
+    elif comment["user_id"] != session["user_id"]:
+        flash("يمكنك حذف تعليقاتك أنتِ فقط.", "danger")
+    else:
+        db().execute("DELETE FROM comments WHERE id=?", (comment_id,))
+        db().commit()
+        flash("تم حذف تعليقك.", "success")
+    return redirect(url_for("comments"))
 
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)),debug=True)

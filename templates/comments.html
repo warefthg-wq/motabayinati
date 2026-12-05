@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}آراء الطالبات | متبايناتي{% endblock %}
+{% block content %}
+<section class="comments-heading">
+  <p class="eyebrow">COMMUNITY</p>
+  <h1>آراء الطالبات 💬</h1>
+  <p class="muted">مساحة عامة لمشاركة رأيك واقتراحاتك حول متبايناتي. التعليقات ظاهرة للجميع.</p>
+</section>
+{% if user %}
+<section class="comment-form-card">
+  <form method="post" action="{{ url_for('comments') }}">
+    <label for="comment-content">اكتبي رأيك أو اقتراحك</label>
+    <textarea id="comment-content" name="content" maxlength="500" rows="4" placeholder="وش أعجبك في متبايناتي؟ وش تتمنين نضيف؟" required></textarea>
+    <div class="comment-form-footer"><small class="muted">حتى 500 حرف</small><button class="btn" type="submit">نشر التعليق</button></div>
+  </form>
+</section>
+{% else %}
+<section class="comment-login-note">
+  <p>تقدرين تتصفحين آراء الجميع، ولإضافة تعليق سجّلي الدخول أولًا.</p>
+  <a class="btn" href="{{ url_for('login') }}">تسجيل الدخول</a>
+  <a class="btn ghost" href="{{ url_for('register') }}">إنشاء حساب</a>
+</section>
+{% endif %}
+<h2>التعليقات المنشورة ({{ comments|length }})</h2>
+<section class="comments-list">
+{% for c in comments %}
+  <article class="comment-card">
+    <div class="comment-top">
+      <div class="comment-author">
+        <span class="comment-avatar">{% if c.avatar.startswith('/static/') %}<img src="{{ c.avatar }}" alt="">{% else %}{{ c.avatar }}{% endif %}</span>
+        <div><strong>{{ c.username }}</strong><small class="muted">{{ c.created_at }}</small></div>
+      </div>
+      {% if user and user.id == c.user_id %}
+      <form method="post" action="{{ url_for('delete_comment', comment_id=c.id) }}" onsubmit="return confirm('هل تريدين حذف تعليقك؟');">
+        <button class="delete-comment" type="submit">حذف</button>
+      </form>
+      {% endif %}
+    </div>
+    <p class="comment-content">{{ c.content }}</p>
+  </article>
+{% else %}
+  <div class="empty-comments">ما فيه تعليقات حتى الآن. كوني أول من يشارك رأيه ✨</div>
+{% endfor %}
+</section>
+{% endblock %}

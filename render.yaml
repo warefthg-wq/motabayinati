@@ -7,11 +7,3 @@ services:
     envVars:
       - key: SECRET_KEY
         generateValue: true
-      - key: DB_PATH
-        value: /var/data/motabayinati.db
-      - key: UPLOAD_DIR
-        value: /var/data/uploads
-    disk:
-      name: motabayinati-data
-      mountPath: /var/data
-      sizeGB: 1

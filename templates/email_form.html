@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<div class="form-card"><h1>{% if mode=='verify' %}إعادة إرسال تأكيد البريد{% else %}استعادة كلمة المرور{% endif %}</h1><form method="post"><label>البريد الإلكتروني</label><input type="email" name="email" required><button class="btn">إرسال</button></form></div>{% endblock %}

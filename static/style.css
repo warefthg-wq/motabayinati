@@ -22,3 +22,24 @@
 .comment-content{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;margin:16px 0 0}
 .delete-comment{border:0;background:#fff0f0;color:#9b3838;border-radius:9px;padding:8px 12px;font:inherit;cursor:pointer}
 .empty-comments{text-align:center;color:var(--muted);padding:35px}
+
+.difficulty-picker{background:#fff;border:1px solid #eee8f5;border-radius:16px;padding:16px}.crop-panel{margin:14px 0;padding:14px;background:#f8f4fc;border-radius:14px;text-align:center}.crop-panel canvas{width:min(100%,320px);height:auto;border-radius:50%;touch-action:none;cursor:grab}.crop-panel input[type=range]{max-width:320px;margin:12px auto;display:block}.difficulty-picker .actions{margin-top:10px}.difficulty-picker .btn{min-width:95px;text-align:center}
+@media(max-width:700px){main{margin:22px auto;padding:0 14px}.welcome{align-items:stretch}.difficulty-picker{width:100%}.difficulty-picker .actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}.difficulty-picker .btn{padding:11px 7px;font-size:13px}.lesson-grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.leader-row{flex-wrap:wrap}.leader-row strong{margin-right:auto}.navlinks{width:100%;justify-content:space-between;gap:8px}.navlinks a{font-size:12px}.quiz-card h1{font-size:22px;line-height:1.8}}
+
+/* Chapter-four practice refinements */
+.quiz-card h1{overflow-wrap:anywhere;direction:rtl}
+.choices label span{line-height:1.8;overflow-wrap:anywhere}
+.study .example p{overflow-wrap:anywhere;direction:rtl}
+@media(max-width:480px){.quiz-card,.study{padding:17px;margin:14px auto}.quiz-card h1{font-size:20px}.choices label span{padding:12px}.btn{max-width:100%;text-align:center}}
+
+/* Chapter-four practice refinements */
+.quiz-card h1{overflow-wrap:anywhere;direction:rtl}
+.choices label span{line-height:1.8;overflow-wrap:anywhere}
+.study .example p{overflow-wrap:anywhere;direction:rtl}
+@media(max-width:480px){.quiz-card,.study{padding:17px;margin:14px auto}.quiz-card h1{font-size:20px}.choices label span{padding:12px}.btn{max-width:100%;text-align:center}}
+
+/* Chapter-four practice refinements */
+.quiz-card h1{overflow-wrap:anywhere;direction:rtl}
+.choices label span{line-height:1.8;overflow-wrap:anywhere}
+.study .example p{overflow-wrap:anywhere;direction:rtl}
+@media(max-width:480px){.quiz-card,.study{padding:17px;margin:14px auto}.quiz-card h1{font-size:20px}.choices label span{padding:12px}.btn{max-width:100%;text-align:center}}

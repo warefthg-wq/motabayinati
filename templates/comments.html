@@ -27,7 +27,6 @@
   <article class="comment-card">
     <div class="comment-top">
       <div class="comment-author">
-        <span class="comment-avatar">{% if c.avatar.startswith('/static/') %}<img src="{{ c.avatar }}" alt="">{% else %}{{ c.avatar }}{% endif %}</span>
         <div><strong>{{ c.username }}</strong><small class="muted">{{ c.created_at }}</small></div>
       </div>
       {% if user and user.id == c.user_id %}

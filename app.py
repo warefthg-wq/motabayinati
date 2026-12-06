@@ -1,9 +1,11 @@
 
-import os, sqlite3, random, secrets, re
+import os, sqlite3, random, secrets, re, smtplib, ssl, base64, io
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, session, flash, g
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
+from email.message import EmailMessage
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "motabayinati.db"))
@@ -12,35 +14,77 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-key-before-publishing")
-app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 
 LESSONS = [
-    {"title":"التهيئة للفصل الرابع: المتباينات الخطية","summary":"نتعرف على معنى المتباينة والفرق بينها وبين المعادلة، وكيف نمثل الحل على خط الأعداد.",
-     "body":["المتباينة جملة رياضية تقارن بين مقدارين باستعمال الرموز: < أو > أو ≤ أو ≥.","المعادلة تحتوي على علامة =، أما المتباينة فتعبّر عن أن مقدارًا أكبر أو أصغر من مقدار آخر.","مثال: x + 3 > 7 تعني أن قيمة x أكبر من 4.","عند تمثيل x > 4 على خط الأعداد نضع دائرة مفتوحة عند 4 وسهمًا إلى اليمين. أما x ≥ 4 فنضع دائرة مغلقة."],
-     "example":"x + 3 > 7  ⟶  x > 4"},
-    {"title":"حل المتباينات بالجمع أو الطرح","summary":"نستخدم خاصية الجمع أو الطرح لإبقاء المتغير وحده، مع إجراء العملية نفسها على الطرفين.",
-     "body":["يمكن إضافة العدد نفسه إلى طرفي المتباينة أو طرحه منهما دون تغيير اتجاه الرمز.","الهدف هو عزل المتغير في طرف واحد.","مثال: x − 5 < 8. نضيف 5 للطرفين: x < 13.","تحقق بالتعويض بقيمة تحقق الحل، مثل 10: ‏10 − 5 < 8 صحيحة."],
-     "example":"x − 5 < 8  ⟶  x < 13"},
-    {"title":"حل المتباينات بالضرب أو القسمة","summary":"نقسم أو نضرب الطرفين بالعدد نفسه، وننتبه إلى حالة العدد السالب.",
-     "body":["الضرب أو القسمة في عدد موجب لا يغير اتجاه رمز المتباينة.","الضرب أو القسمة في عدد سالب يعكس اتجاه الرمز.","مثال: 3x ≤ 12. نقسم على 3 فنحصل على x ≤ 4.","مثال: −2x > 8. نقسم على −2 ونعكس الرمز: x < −4."],
-     "example":"−2x > 8  ⟶  x < −4"},
-    {"title":"استكشاف: استعمال الجبر لحل المتباينات","summary":"نحوّل المسألة اللفظية إلى متباينة ثم نحلها ونفسر الناتج.",
-     "body":["اقرئي المسألة وحددي الكمية المجهولة.","اكتبي علاقة المقارنة باستعمال رمز المتباينة المناسب.","حلّي المتباينة بخطوات صحيحة.","فسّري الحل في سياق المسألة، وانتبهِي إذا كانت الكمية عددًا صحيحًا."],
-     "example":"معك 20 ريالًا وتريدين شراء دفاتر سعر الواحد 4 ريالات. إذا كان n عدد الدفاتر: 4n ≤ 20، إذن n ≤ 5."},
-    {"title":"قراءة العبارات الجبرية المركبة","summary":"نقرأ العبارات التي تحتوي على أكثر من عملية ونحدد ترتيب العمليات.",
-     "body":["نقرأ 3x + 2 مثلًا: ثلاثة أمثال العدد x ثم نضيف 2.","في التعبير 2(x + 4) نبدأ بما داخل القوسين ثم نضرب في 2.","عند ترجمة الكلمات: مجموع تعني جمع، الفرق تعني طرح، حاصل الضرب يعني ضرب، وناتج القسمة يعني قسمة.","انتبهي إلى الفرق بين: خمسة أقل من x (أي x − 5)، وخمسة أقل من أو يساوي x."],
-     "example":"ضعف عدد زائد 7 يُكتب: 2x + 7"},
-    {"title":"حل المتباينات المتعددة الخطوات","summary":"نبسّط الطرفين ونستخدم التوزيع ثم نجمع الحدود المتشابهة ونعزل المتغير.",
-     "body":["ابدئي بفك الأقواس باستعمال خاصية التوزيع عند الحاجة.","اجمعي الحدود المتشابهة في كل طرف.","انقلي حدود المتغير إلى طرف والثوابت إلى الطرف الآخر باستخدام الجمع أو الطرح.","اقسمي أو اضربي لعزل المتغير، مع عكس الرمز إذا استعملتِ عددًا سالبًا."],
-     "example":"2x + 3 > 11 ⟶ 2x > 8 ⟶ x > 4"},
-    {"title":"حل المتباينات المركبة","summary":"المتباينة المركبة تتكون من متباينتين مرتبطتين بكلمة و أو أو.",
-     "body":["في المتباينة المرتبطة بـ(و) يجب أن يحقق الحل الشرطين معًا، وغالبًا يكون الحل بين حدين.","في المتباينة المرتبطة بـ(أو) يكفي أن يحقق الحل أحد الشرطين، وقد يمتد الحل إلى جهتين.","مثال: 2 < x ≤ 6 تعني أن x أكبر من 2 وأقل من أو يساوي 6.","حلّي كل جزء مع المحافظة على العلاقة بين الجزأين."],
-     "example":"2 < x ≤ 6"},
-    {"title":"حل المتباينات التي تتضمن القيمة المطلقة","summary":"نستخدم معنى القيمة المطلقة باعتبارها المسافة عن الصفر.",
-     "body":["القيمة المطلقة |x| تمثل بُعد العدد عن الصفر، لذلك لا تكون سالبة.","إذا كان |x| < a حيث a موجب، فإن −a < x < a.","إذا كان |x| > a حيث a موجب، فإن x < −a أو x > a.","مثال: |x| ≤ 3 تعني −3 ≤ x ≤ 3."],
-     "example":"|x| < 4  ⟶  −4 < x < 4"}
+    {"title":"4-1 حل المتباينات بالجمع أو بالطرح","pages":"124–128",
+     "summary":"عزل المتغير باستعمال خاصيتي الجمع والطرح، ثم كتابة مجموعة الحل وتمثيلها على خط الأعداد.",
+     "body":[
+        "المتباينة تقارن بين مقدارين باستعمال إحدى الإشارات: < أو > أو ≤ أو ≥.",
+        "خاصية الجمع: إذا أضفنا العدد نفسه إلى طرفي متباينة صحيحة بقيت المتباينة صحيحة، ولا يتغير اتجاه الرمز.",
+        "خاصية الطرح: إذا طرحنا العدد نفسه من طرفي متباينة صحيحة بقيت المتباينة صحيحة، ولا يتغير اتجاه الرمز.",
+        "لعزل المتغير نستخدم العملية العكسية على الطرفين. مثال: س − 12 ≤ 8، نضيف 12 للطرفين فنحصل على س ≤ 20.",
+        "على خط الأعداد: الدائرة المفتوحة للحد غير المشمول (< أو >)، والمغلقة للحد المشمول (≤ أو ≥).",
+        "من العبارات اللفظية: أكبر من تعني >، أقل من تعني <، على الأقل تعني ≥، وعلى الأكثر تعني ≤."
+     ], "example":"س − 12 ≤ 8  ⟶  س − 12 + 12 ≤ 8 + 12  ⟶  س ≤ 20"},
+    {"title":"استكشاف 4-2 معمل الجبر: حل المتباينات","pages":"129",
+     "summary":"استعمال بطاقات الجبر لفهم حل المتباينات التي يظهر فيها معامل سالب، ولماذا ينعكس اتجاه الإشارة.",
+     "body":[
+        "تمثل بطاقات الجبر الحدود الجبرية والأعداد، ويمكن استعمال الأزواج الصفرية لتبسيط طرفي المتباينة.",
+        "إذا كان معامل المتغير سالبًا، نضيف بطاقات المتغير الموجبة إلى الطرفين للتخلص من بطاقات المتغير السالبة.",
+        "بعد عزل الحد الذي يحتوي المتغير، نقسم على المعامل السالب؛ لذلك نعكس اتجاه إشارة المتباينة.",
+        "مثال: −2س ≥ 6. عند القسمة على −2 تنعكس الإشارة، فنحصل على س ≤ −3.",
+        "الفكرة الأساسية: لا نعكس الإشارة عند الجمع أو الطرح، وإنما عند الضرب أو القسمة في عدد سالب."
+     ], "example":"−2س ≥ 6  ⟶  س ≤ −3"},
+    {"title":"4-2 حل المتباينات بالضرب أو بالقسمة","pages":"130–134",
+     "summary":"حل المتباينات بالضرب أو القسمة، مع الانتباه إلى إشارة العدد الذي نضرب أو نقسم عليه.",
+     "body":[
+        "إذا ضربنا طرفي متباينة في عدد موجب أو قسمناهما عليه، يبقى اتجاه إشارة المتباينة كما هو.",
+        "إذا ضربنا طرفي متباينة في عدد سالب أو قسمناهما عليه، نعكس اتجاه إشارة المتباينة.",
+        "مثال موجب: 3س ≥ 12. نقسم الطرفين على 3 فنحصل على س ≥ 4.",
+        "مثال سالب: −2س > 8. نقسم الطرفين على −2 ونعكس > إلى <، فنحصل على س < −4.",
+        "بعد الحل، نتحقق بالتعويض بقيمة من مجموعة الحل وقيمة من خارجها. وفي المسائل اللفظية نفسر الناتج وفق سياق المسألة."
+     ], "example":"−2س > 8  ⟶  س < −4"},
+    {"title":"4-3 حل المتباينات المتعددة الخطوات","pages":"135–139",
+     "summary":"تبسيط المتباينة، وفك الأقواس بخاصية التوزيع، وجمع الحدود المتشابهة، ثم عزل المتغير.",
+     "body":[
+        "نحل المتباينات المتعددة الخطوات بإلغاء أثر العمليات بترتيب مناسب، كما نفعل عند حل المعادلات.",
+        "إذا وجدت أقواس، نبدأ بخاصية التوزيع، ثم نجمع الحدود المتشابهة.",
+        "نجمع حدود المتغير في طرف والثوابت في الطرف الآخر باستعمال الجمع أو الطرح للطرفين.",
+        "إذا انتهينا إلى الضرب أو القسمة في عدد سالب، نعكس اتجاه إشارة المتباينة.",
+        "قد ينتج عن الحل عبارة صحيحة دائمًا، فتكون مجموعة الحل جميع الأعداد الحقيقية، أو عبارة غير صحيحة دائمًا، فتكون مجموعة الحل المجموعة الخالية ∅."
+     ], "example":"2(س + 3) > 14  ⟶  2س + 6 > 14  ⟶  2س > 8  ⟶  س > 4"},
+    {"title":"استكشاف 4-4 معمل الجبر: قراءة العبارات المركبة","pages":"142",
+     "summary":"تمييز معنى أداتي الربط (و) و(أو)، وتحديد متى تكون العبارة المركبة صحيحة.",
+     "body":[
+        "تتكون العبارة المركبة من عبارتين بسيطتين أو أكثر تربط بينهما أداة الربط (و) أو (أو).",
+        "تكون العبارة المرتبطة بـ(و) صحيحة فقط إذا كانت العبارتان البسيطتان كلتاهما صحيحتين.",
+        "تكون العبارة المرتبطة بـ(أو) صحيحة إذا كانت واحدة على الأقل من العبارتين صحيحة، وقد تكون العبارتان صحيحتين معًا.",
+        "مثال: 11 > 5 و 9 > 7 عبارة صحيحة؛ لأن الشرطين صحيحان.",
+        "مثال: 11 > 5 و 3 > 7 عبارة غير صحيحة؛ لأن أحد الشرطين غير صحيح."
+     ], "example":"(س > 2) و (ص ≤ 5) لا تكون صحيحة إلا إذا تحقق الشرطان معًا."},
+    {"title":"4-4 حل المتباينات المركبة","pages":"143–147",
+     "summary":"حل متباينات تحتوي (و) أو (أو)، وتمثيل التقاطع والاتحاد على خط الأعداد.",
+     "body":[
+        "المتباينة المركبة تتكون من متباينتين بسيطتين تربط بينهما (و) أو (أو).",
+        "في المتباينة المرتبطة بـ(و)، يجب أن يحقق الحل الشرطين معًا؛ لذلك نأخذ تقاطع مجموعتي الحل.",
+        "في المتباينة المرتبطة بـ(أو)، يكفي أن يحقق الحل أحد الشرطين؛ لذلك نأخذ اتحاد مجموعتي الحل.",
+        "لحل متباينة مركبة، نحل كل متباينة على حدة، ثم نحدد التقاطع أو الاتحاد وفق أداة الربط.",
+        "على خط الأعداد، نستخدم دائرة مفتوحة أو مغلقة بحسب اشتمال الطرف، ثم نظلل الجزء الذي يمثل التقاطع أو الاتحاد.",
+        "تذكر: على الأقل تعني ≥، وعلى الأكثر تعني ≤، وبين حدين قد يتطلب استعمال متباينة مزدوجة."
+     ], "example":"2 < س و س ≤ 6  ⟶  2 < س ≤ 6"},
+    {"title":"4-5 حل المتباينات التي تتضمن القيمة المطلقة","pages":"148–152",
+     "summary":"تفسير القيمة المطلقة بوصفها مسافة، وحل المتباينات التي تحتوي على رمز القيمة المطلقة.",
+     "body":[
+        "القيمة المطلقة للعدد تمثل بعده عن الصفر، ولذلك لا تكون سالبة.",
+        "عندما تكون القيمة المطلقة أصغر من عدد موجب، يكون الحل بين حدين ويرتبط غالبًا بأداة (و). مثال: |س| < 4 تعني −4 < س < 4.",
+        "عندما تكون القيمة المطلقة أكبر من عدد موجب، يكون الحل خارج الحدين ويرتبط بأداة (أو). مثال: |س| > 4 تعني س < −4 أو س > 4.",
+        "إذا كان الحد المقارن سالبًا، فتذكري أن القيمة المطلقة لا تقل عن الصفر؛ لذلك قد تكون المتباينة صحيحة دائمًا أو لا حل لها بحسب رمز المقارنة.",
+        "إذا كان داخل القيمة المطلقة تعبير مثل |س − 3|، نأخذ الحالتين: التعبير داخل الرمز غير سالب، أو سالب، ثم نحل كل حالة."
+     ], "example":"|س − 3| ≤ 2  ⟶  −2 ≤ س − 3 ≤ 2  ⟶  1 ≤ س ≤ 5"}
 ]
 
 def db():
@@ -60,7 +104,7 @@ def init_db():
     conn.execute("""CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL,
         email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, avatar TEXT DEFAULT '🦊',
-        xp INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        xp INTEGER DEFAULT 0, email_verified INTEGER DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS attempts (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
         question_id TEXT NOT NULL, correct INTEGER NOT NULL,
@@ -72,6 +116,14 @@ def init_db():
         content TEXT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY(user_id) REFERENCES users(id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS email_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE, purpose TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id))""")
+    # Migrate existing databases without disturbing existing accounts.
+    cols={r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "email_verified" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 1")
     conn.commit()
     conn.close()
 
@@ -99,76 +151,162 @@ def inject_user():
     return {"user":u, "level_for":level_for}
 
 def build_questions():
-    qs=[]
-    def add(qid, lesson, kind, prompt, answer, choices=None, explanation=""):
-        qs.append({"id":qid,"lesson":lesson,"kind":kind,"prompt":prompt,"answer":str(answer),
-                   "choices":choices or [],"explanation":explanation})
-    # More than 500 deterministic, distinct generated questions spread over lesson skills.
-    for i in range(1, 81):
-        a=(i%17)+2; b=(i%11)+1; c=a+b
-        add(f"l2-{i}",1,"اختيار من متعدد",f"إذا كان x − {b} > {a}، فما الحل؟",f"x > {c}",
-            [f"x > {c}",f"x < {c}",f"x > {a-b}",f"x ≥ {c}"],"نضيف العدد المطروح إلى الطرفين.")
-    for i in range(1, 81):
-        a=(i%13)+2; b=(i%9)+1; c=a-b
-        add(f"l2tf-{i}",1,"صح أو خطأ",f"حل المتباينة x + {b} ≤ {a} هو x ≤ {c}.", "صح",
-            ["صح","خطأ"],"نطرح العدد نفسه من الطرفين.")
-    for i in range(1, 81):
-        a=(i%9)+2; b=(i%7)+1; c=a*b
-        add(f"l3-{i}",2,"اختيار من متعدد",f"إذا كان {a}x ≥ {c}، فما الحل؟",f"x ≥ {b}",
-            [f"x ≥ {b}",f"x ≤ {b}",f"x ≥ {c}",f"x > {b}"],"نقسم الطرفين على عدد موجب فلا يتغير اتجاه الرمز.")
-    for i in range(1, 81):
-        a=(i%8)+2; b=(i%6)+1; c=-(a*b)
-        # Negative coefficient: -a*x < c => x > b
-        add(f"l3neg-{i}",2,"اختيار من متعدد",f"إذا كان −{a}x < {c}، فما الحل؟",f"x > {b}",
-            [f"x > {b}",f"x < {b}",f"x ≥ {b}",f"x > {-b}"],"نقسم على عدد سالب، لذلك نعكس اتجاه المتباينة.")
-    for i in range(1, 61):
-        a=(i%10)+2; b=(i%8)+1; c=a*b
-        add(f"multi-{i}",5,"اختيار من متعدد",f"حل المتباينة {a}x + {b} > {c+b} هو:",f"x > {c//a}",
-            [f"x > {c//a}",f"x < {c//a}",f"x ≥ {c//a}",f"x > {c}"],"نطرح الحد الثابت ثم نقسم على معامل x.")
-    for i in range(1, 61):
-        a=(i%9)+2; b=(i%5)+1
-        add(f"abs-{i}",7,"اختيار من متعدد",f"ما حل المتباينة |x| < {a}؟",f"−{a} < x < {a}",
-            [f"−{a} < x < {a}",f"x < −{a} أو x > {a}",f"x > {a}",f"x ≤ {a}"],"القيمة المطلقة الأصغر من عدد موجب تعني أن x بين العددين السالب والموجب.")
-    for i in range(1, 41):
-        a=(i%8)+2; b=(i%6)+1
-        add(f"compound-{i}",6,"اختيار من متعدد",f"ما معنى المتباينة {b} < x ≤ {a+b}؟","x أكبر من الحد الأصغر وأقل من أو يساوي الحد الأكبر",
-            ["x أكبر من الحد الأصغر وأقل من أو يساوي الحد الأكبر","x يساوي الحدين","x أصغر من الحدين","x أكبر من الحدين"],"في المتباينة المركبة نقرأ الشرطين معًا.")
-    for i in range(1, 41):
-        a=(i%15)+3; b=(i%7)+1; ans=a-b
-        add(f"written-{i}",3,"إجابة قصيرة",f"اكتبي حل المتباينة: x + {b} ≥ {a}. (اكتبي مثلًا: x ≥ 4)",f"x ≥ {ans}",None,"نطرح العدد المضاف من الطرفين.")
-    for i in range(1, 41):
-        a=(i%12)+2; b=(i%5)+1
-        add(f"word-{i}",3,"إجابة قصيرة",f"معك {a*5} ريالًا، وسعر القلم {5} ريالات. اكتبي أكبر عدد من الأقلام يمكن شراؤه على صورة n ≤ ؟",str(a),None,"نقسم المبلغ الكلي على سعر القلم الواحد.")
+    """Generate 2,100 distinct practice questions aligned to the seven chapter-four sections."""
+    qs=[]; used=set(); rng=random.Random(1448)
+    levels=[("beginner",2,2),("intermediate",110,110),("advanced",220,220)]
+    def add(qid, lesson, prompt, answer, choices, explanation, difficulty):
+        if prompt in used: raise ValueError("Duplicate question: "+prompt)
+        used.add(prompt)
+        opts=list(dict.fromkeys([str(x) for x in choices]))
+        if str(answer) not in opts: opts.insert(0,str(answer))
+        if len(opts)<2: raise ValueError("Not enough options: "+qid)
+        qs.append({"id":qid,"lesson":lesson,"kind":"اختيار من متعدد" if len(opts)>2 else "صح أو خطأ",
+                   "prompt":prompt,"answer":str(answer),"choices":opts[:4],
+                   "explanation":explanation,"difficulty":difficulty})
+    for level,lo,hi in levels:
+        for i in range(100):
+            a=lo+i; b=lo+100+((i*3+1)%100); c=lo+200+((i*5+2)%100); d=lo+300+((i*7+3)%100)
+            # 4-1: addition/subtraction properties (100 per level)
+            op=i%4
+            if op==0:
+                prompt=f"ما حل المتباينة س + {b} > {a+b}؟"; ans=f"س > {a}"
+            elif op==1:
+                prompt=f"ما حل المتباينة س − {b} ≤ {a}؟"; ans=f"س ≤ {a+b}"
+            elif op==2:
+                prompt=f"ما حل المتباينة {a} < س − {b}؟"; ans=f"س > {a+b}"
+            else:
+                prompt=f"ما حل المتباينة {a+b} ≥ س + {b}؟"; ans=f"س ≤ {a}"
+            add(f"add-{level}-{i}",0,prompt,ans,[ans,f"س < {a}",f"س ≥ {a+b}",f"س > {a+b+1}"],"نجري عملية الجمع أو الطرح نفسها على طرفي المتباينة، ولا يتغير اتجاه الرمز.",level)
+
+            # Explore 4-2: algebra tiles / negative coefficient
+            coef=1+(i%5); target=lo+i; rhs=-coef*target
+            sign="≥" if i%2==0 else "<"
+            ans=f"س ≤ {target}" if sign=="≥" else f"س > {target}"
+            prompt=f"باستعمال فكرة بطاقات الجبر، ما حل المتباينة −{coef}س {sign} {rhs}؟"
+            add(f"tiles-{level}-{i}",1,prompt,ans,[ans,f"س ≥ {target}",f"س < {target-1}",f"س ≤ {target+1}"],"نقسم على معامل سالب، لذلك نعكس اتجاه إشارة المتباينة.",level)
+
+            # 4-2: multiplication/division, positive and negative divisors
+            coef=1+(i%7); target=lo+i
+            if i%2==0:
+                prompt=f"ما حل المتباينة {coef}س ≥ {coef*target}؟"; ans=f"س ≥ {target}"
+                exp="نقسم الطرفين على عدد موجب، لذلك يبقى اتجاه الإشارة كما هو."
+            else:
+                prompt=f"ما حل المتباينة −{coef}س > {-(coef*target)}؟"; ans=f"س < {target}"
+                exp="نقسم الطرفين على عدد سالب، لذلك نعكس اتجاه الإشارة."
+            add(f"multiply-{level}-{i}",2,prompt,ans,[ans,f"س ≤ {target}",f"س > {target+1}",f"س ≥ {target+1}"],exp,level)
+
+            # 4-3: multi-step with distribution; coefficients selected to keep integer answers
+            coef=2+(i%5); shift=lo+100+(i%7); target=lo+i; const=1+(i%9)
+            rhs=coef*(target+shift)+const
+            prompt=f"ما حل المتباينة {coef}(س + {shift}) + {const} > {rhs}؟"; ans=f"س > {target}"
+            add(f"multi-{level}-{i}",3,prompt,ans,[ans,f"س < {target}",f"س ≥ {target+1}",f"س > {rhs}"],"نوزع المعامل، ثم نبسط الحدود المتشابهة، ونعزل س. المعامل موجب فلا تنعكس الإشارة.",level)
+
+            # Explore 4-4: truth of compound statements joined by AND / OR
+            x=lo+((i*7+13)%100); y=lo+100+((i*5+11)%100); left=(a>x); right=(b<=y)
+            join="و" if i%2==0 else "أو"; truth=(left and right) if join=="و" else (left or right)
+            ans="صح" if truth else "خطأ"
+            prompt=f"إذا كانت س = {a} و ص = {b}، فهل العبارة (س > {x}) {join} (ص ≤ {y}) صحيحة؟"
+            add(f"logic-{level}-{i}",4,prompt,ans,["صح","خطأ"],"في (و) يجب أن تصح العبارتان، وفي (أو) تكفي صحة واحدة على الأقل.",level)
+
+            # 4-4: compound inequalities; alternating intersection and union
+            low=lo+i; high=low+2+(i%8)
+            if i%2==0:
+                prompt=f"ما حل المتباينة المركبة س > {low} و س ≤ {high}؟"; ans=f"{low} < س ≤ {high}"
+                choices=[ans,f"س < {low} أو س > {high}",f"{low} ≤ س ≤ {high}",f"{low} < س < {high}"]
+                exp="أداة (و) تعني التقاطع؛ نأخذ القيم التي تحقق الشرطين معًا."
+            else:
+                prompt=f"ما حل المتباينة المركبة س < {low} أو س ≥ {high}؟"; ans=f"س < {low} أو س ≥ {high}"
+                choices=[ans,f"{low} ≤ س < {high}",f"س > {low} و س < {high}",f"س ≤ {low} أو س > {high}"]
+                exp="أداة (أو) تعني الاتحاد؛ يكفي تحقق أحد الشرطين."
+            add(f"compound-{level}-{i}",5,prompt,ans,choices,exp,level)
+
+            # 4-5: absolute value, with interval or union solutions
+            center=lo+i; radius=1+(i%5)
+            if i%2==0:
+                prompt=f"ما حل المتباينة |س − {center}| < {radius}؟"
+                ans=f"{center-radius} < س < {center+radius}"
+                choices=[ans,f"س < {center-radius} أو س > {center+radius}",f"{center-radius} ≤ س ≤ {center+radius}",f"س > {center+radius}"]
+                exp="القيمة المطلقة الأصغر من عدد موجب تعني أن س بين الحدين دون تضمينهما."
+            else:
+                prompt=f"ما حل المتباينة |س − {center}| ≥ {radius}؟"
+                ans=f"س ≤ {center-radius} أو س ≥ {center+radius}"
+                choices=[ans,f"{center-radius} ≤ س ≤ {center+radius}",f"{center-radius} < س < {center+radius}",f"س ≥ {center+radius}"]
+                exp="القيمة المطلقة الأكبر من أو تساوي عددًا موجبًا تعني أن س خارج الفترة مع تضمين الحدين."
+            add(f"absolute-{level}-{i}",6,prompt,ans,choices,exp,level)
+    rng.shuffle(qs)
     return qs
 
 QUESTIONS=build_questions()
-random.seed(1448)
-random.shuffle(QUESTIONS)
+
 
 @app.route("/")
 def index():
     return render_template("index.html", lessons=LESSONS, total_questions=len(QUESTIONS))
 
+def send_account_email(to_email, subject, body):
+    host=os.environ.get("MAIL_SERVER"); port=int(os.environ.get("MAIL_PORT","587"))
+    username=os.environ.get("MAIL_USERNAME"); password=os.environ.get("MAIL_PASSWORD")
+    sender=os.environ.get("MAIL_FROM",username or "")
+    if not all([host, username, password, sender]):
+        app.logger.warning("Email is not configured; set MAIL_SERVER, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD and MAIL_FROM.")
+        return False
+    msg=EmailMessage(); msg["Subject"]=subject; msg["From"]=sender; msg["To"]=to_email; msg.set_content(body)
+    try:
+        with smtplib.SMTP(host,port,timeout=20) as server:
+            server.starttls(context=ssl.create_default_context()); server.login(username,password); server.send_message(msg)
+        return True
+    except Exception:
+        app.logger.exception("Could not send account email")
+        return False
+
+def create_email_token(user_id,purpose,minutes=60):
+    token=secrets.token_urlsafe(32); digest=__import__('hashlib').sha256(token.encode()).hexdigest()
+    db().execute("DELETE FROM email_tokens WHERE user_id=? AND purpose=?",(user_id,purpose))
+    db().execute("INSERT INTO email_tokens(user_id,token_hash,purpose,expires_at) VALUES(?,?,?,?)",
+                 (user_id,digest,purpose,__import__('time').time()+minutes*60)); db().commit()
+    return token
+
 @app.route("/register", methods=["GET","POST"])
 def register():
     if request.method=="POST":
-        username=request.form.get("username","").strip()
-        email=request.form.get("email","").strip().lower()
-        password=request.form.get("password","")
-        avatar=request.form.get("avatar","🦊")
-        if len(username)<3 or len(password)<6 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$",email):
-            flash("تأكدي من اسم المستخدم (3 أحرف على الأقل)، والبريد، وكلمة المرور (6 أحرف على الأقل).","danger")
+        username=request.form.get("username","").strip(); email=request.form.get("email","").strip().lower()
+        password=request.form.get("password",""); avatar=request.form.get("avatar","🦊")
+        if len(username)<3 or len(password)<8 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$",email):
+            flash("تأكدي من اسم المستخدم (3 أحرف على الأقل)، والبريد، وكلمة المرور (8 أحرف على الأقل).","danger")
         else:
             try:
-                db().execute("INSERT INTO users(username,email,password,avatar) VALUES(?,?,?,?)",
-                    (username,email,generate_password_hash(password),avatar))
-                db().commit()
-                u=db().execute("SELECT id FROM users WHERE username=?",(username,)).fetchone()
-                session["user_id"]=u["id"]
-                return redirect(url_for("dashboard"))
-            except sqlite3.IntegrityError:
-                flash("اسم المستخدم أو البريد مستخدم بالفعل.","danger")
+                cur=db().execute("INSERT INTO users(username,email,password,avatar,email_verified) VALUES(?,?,?,?,0)",
+                    (username,email,generate_password_hash(password),avatar)); db().commit()
+                token=create_email_token(cur.lastrowid,"verify",24*60)
+                link=url_for("verify_email",token=token,_external=True)
+                sent=send_account_email(email,"تأكيد بريدك في متبايناتي",f"مرحبًا {username}\nلتأكيد بريدك الإلكتروني افتحي الرابط التالي خلال 24 ساعة:\n{link}\nإذا لم تنشئي الحساب فتجاهلي الرسالة.")
+                if sent: flash("أرسلنا رابط التحقق إلى بريدك الإلكتروني. افتحيه قبل تسجيل الدخول.","success")
+                else: flash("تم إنشاء الحساب، لكن إرسال التحقق غير مفعّل بعد. على مالكة الموقع ضبط إعدادات البريد في Render ثم إعادة إرسال رسالة التحقق.","warning")
+                return redirect(url_for("login"))
+            except sqlite3.IntegrityError: flash("اسم المستخدم أو البريد مستخدم بالفعل.","danger")
     return render_template("register.html")
+
+@app.route("/verify-email/<token>")
+def verify_email(token):
+    digest=__import__('hashlib').sha256(token.encode()).hexdigest()
+    row=db().execute("SELECT * FROM email_tokens WHERE token_hash=? AND purpose='verify' AND expires_at>?",(digest,__import__('time').time())).fetchone()
+    if not row: flash("رابط التحقق غير صالح أو انتهت صلاحيته.","danger")
+    else:
+        db().execute("UPDATE users SET email_verified=1 WHERE id=?",(row["user_id"],))
+        db().execute("DELETE FROM email_tokens WHERE user_id=? AND purpose='verify'",(row["user_id"],)); db().commit()
+        flash("تم تأكيد بريدك الإلكتروني. يمكنك تسجيل الدخول الآن.","success")
+    return redirect(url_for("login"))
+
+@app.route("/resend-verification", methods=["GET","POST"])
+def resend_verification():
+    if request.method=="POST":
+        email=request.form.get("email","").strip().lower()
+        u=db().execute("SELECT * FROM users WHERE lower(email)=? AND email_verified=0",(email,)).fetchone()
+        if u:
+            token=create_email_token(u["id"],"verify",24*60); link=url_for("verify_email",token=token,_external=True)
+            send_account_email(email,"رابط تأكيد متبايناتي",f"لتأكيد بريدك افتحي الرابط خلال 24 ساعة:\n{link}")
+        flash("إذا كان البريد مسجلًا وغير مؤكد، فسيصلك رابط جديد عند تفعيل خدمة البريد.","success")
+    return render_template("email_form.html",mode="verify")
 
 @app.route("/login", methods=["GET","POST"])
 def login():
@@ -177,10 +315,38 @@ def login():
         password=request.form.get("password","")
         u=db().execute("SELECT * FROM users WHERE lower(username)=? OR lower(email)=?",(identity,identity)).fetchone()
         if u and check_password_hash(u["password"],password):
+            if not u["email_verified"]:
+                flash("أكدي بريدك الإلكتروني أولًا. يمكنك طلب رابط تحقق جديد.","warning")
+                return redirect(url_for("resend_verification"))
             session["user_id"]=u["id"]
             return redirect(url_for("dashboard"))
         flash("بيانات الدخول غير صحيحة.","danger")
     return render_template("login.html")
+
+@app.route("/forgot-password", methods=["GET","POST"])
+def forgot_password():
+    if request.method=="POST":
+        email=request.form.get("email","").strip().lower(); u=db().execute("SELECT * FROM users WHERE lower(email)=? AND email_verified=1",(email,)).fetchone()
+        if u:
+            token=create_email_token(u["id"],"reset",30); link=url_for("reset_password",token=token,_external=True)
+            send_account_email(email,"إعادة تعيين كلمة مرور متبايناتي",f"لإنشاء كلمة مرور جديدة خلال 30 دقيقة افتحي الرابط:\n{link}\nإذا لم تطلبي ذلك فتجاهلي الرسالة.")
+        flash("إذا كان البريد مرتبطًا بحساب مؤكد، فستصلك رسالة إعادة التعيين عند تفعيل خدمة البريد.","success")
+    return render_template("email_form.html",mode="reset")
+
+@app.route("/reset-password/<token>", methods=["GET","POST"])
+def reset_password(token):
+    digest=__import__('hashlib').sha256(token.encode()).hexdigest()
+    row=db().execute("SELECT * FROM email_tokens WHERE token_hash=? AND purpose='reset' AND expires_at>?",(digest,__import__('time').time())).fetchone()
+    if not row:
+        flash("رابط إعادة التعيين غير صالح أو انتهت صلاحيته.","danger"); return redirect(url_for("forgot_password"))
+    if request.method=="POST":
+        password=request.form.get("password","")
+        if len(password)<8: flash("كلمة المرور يجب أن تكون 8 أحرف على الأقل.","danger")
+        else:
+            db().execute("UPDATE users SET password=? WHERE id=?",(generate_password_hash(password),row["user_id"]))
+            db().execute("DELETE FROM email_tokens WHERE user_id=? AND purpose='reset'",(row["user_id"],)); db().commit()
+            flash("تم تحديث كلمة المرور. سجلي الدخول الآن.","success"); return redirect(url_for("login"))
+    return render_template("reset_password.html")
 
 @app.route("/logout")
 def logout():
@@ -205,13 +371,19 @@ def lesson(lesson_id):
 @login_required
 def quiz():
     lesson=request.args.get("lesson",type=int)
-    pool=[q for q in QUESTIONS if lesson is None or q["lesson"]==lesson]
-    if not pool: pool=QUESTIONS
+    difficulty=request.args.get("difficulty","beginner")
+    if difficulty not in ("beginner","intermediate","advanced"): difficulty="beginner"
+    pool=[q for q in QUESTIONS if (lesson is None or q["lesson"]==lesson) and q["difficulty"]==difficulty]
     asked=db().execute("SELECT question_id FROM attempts WHERE user_id=?",(session["user_id"],)).fetchall()
-    seen={r["question_id"] for r in asked}
-    fresh=[q for q in pool if q["id"] not in seen]
-    q=random.choice(fresh or pool)
-    return render_template("quiz.html", q=q, lesson=lesson)
+    seen={r["question_id"] for r in asked}; fresh=[q for q in pool if q["id"] not in seen]
+    if not fresh:
+        flash("أنهيتِ جميع أسئلة هذا المستوى! اختاري مستوى آخر أو راجعي تقدمك.","success")
+        return redirect(url_for("dashboard"))
+    q=dict(random.choice(fresh))
+    q["difficulty"]=difficulty
+    if q["choices"]:
+        q["choices"]=q["choices"][:]; random.shuffle(q["choices"])
+    return render_template("quiz.html",q=q,lesson=lesson,difficulty=difficulty)
 
 @app.route("/answer", methods=["POST"])
 @login_required
@@ -235,14 +407,25 @@ def profile():
     u=current_user()
     if request.method=="POST":
         avatar=request.form.get("avatar",u["avatar"])
-        file=request.files.get("avatar_file")
-        if file and file.filename:
-            ext=file.filename.rsplit(".",1)[-1].lower() if "." in file.filename else ""
-            if ext in ALLOWED_EXTENSIONS:
+        cropped=request.form.get("avatar_cropped","")
+        if (cropped.startswith("data:image/png;base64,") or cropped.startswith("data:image/jpeg;base64,")) and ";base64," in cropped:
+            try:
+                header,data=cropped.split(",",1); ext="png" if "png" in header else "jpg" if "jpeg" in header else "webp"
+                raw=base64.b64decode(data,validate=True)
+                if len(raw)>2*1024*1024: raise ValueError("image too large")
                 filename=secrets.token_hex(12)+"."+ext
-                file.save(os.path.join(UPLOAD_DIR,filename))
+                with open(os.path.join(UPLOAD_DIR,filename),"wb") as out: out.write(raw)
                 avatar=url_for("static",filename="uploads/"+filename)
-            else: flash("صيغة الصورة غير مدعومة.","danger")
+            except Exception: flash("تعذر حفظ الصورة المعدلة. جربي صورة أصغر.","danger")
+        else:
+            file=request.files.get("avatar_file")
+            if file and file.filename:
+                ext=file.filename.rsplit(".",1)[-1].lower() if "." in file.filename else ""
+                if ext in ALLOWED_EXTENSIONS:
+                    filename=secrets.token_hex(12)+"."+ext
+                    file.save(os.path.join(UPLOAD_DIR,filename))
+                    avatar=url_for("static",filename="uploads/"+filename)
+                else: flash("صيغة الصورة غير مدعومة.","danger")
         db().execute("UPDATE users SET avatar=? WHERE id=?",(avatar,u["id"]))
         db().commit()
         flash("تم تحديث الملف الشخصي.","success")
@@ -251,7 +434,7 @@ def profile():
 
 @app.route("/leaderboard")
 def leaderboard():
-    users=db().execute("SELECT username,avatar,xp FROM users ORDER BY xp DESC, username ASC LIMIT 100").fetchall()
+    users=db().execute("SELECT username,xp FROM users ORDER BY xp DESC, username ASC LIMIT 100").fetchall()
     return render_template("leaderboard.html",users=users)
 
 @app.route("/comments", methods=["GET", "POST"])
@@ -273,7 +456,7 @@ def comments():
             return redirect(url_for("comments"))
     rows = db().execute("""
         SELECT comments.id, comments.user_id, comments.content,
-               comments.created_at, users.username, users.avatar
+               comments.created_at, users.username
         FROM comments JOIN users ON users.id = comments.user_id
         ORDER BY comments.id DESC LIMIT 200
     """).fetchall()

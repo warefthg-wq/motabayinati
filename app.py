@@ -1,5 +1,5 @@
 
-import os, sqlite3, random, secrets, re, base64, io, json, urllib.request, urllib.error
+import os, sqlite3, random, secrets, re, base64, io, json, urllib.request, urllib.error, smtplib
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, session, flash, g
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -244,40 +244,58 @@ def index():
     return render_template("index.html", lessons=LESSONS, total_questions=len(QUESTIONS))
 
 def send_account_email(to_email, subject, body):
-    """Send account email through Resend HTTPS API (works without SMTP ports)."""
-    api_key=os.environ.get("RESEND_API_KEY","").strip()
-    sender=os.environ.get("RESEND_FROM","").strip()
-    if not api_key or not sender:
-        app.logger.warning("Email is not configured; set RESEND_API_KEY and RESEND_FROM in Render.")
-        return False
-    payload=json.dumps({
-        "from": sender,
-        "to": [to_email],
-        "subject": subject,
-        "text": body
-    }).encode("utf-8")
-    req=urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=payload,
-        headers={"Authorization": f"Bearer {api_key}",
-                 "Content-Type": "application/json"},
-        method="POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as response:
-            if 200 <= response.status < 300:
-                app.logger.info("Account email accepted by Resend.")
-                return True
-            app.logger.error("Resend returned HTTP %s", response.status)
-            return False
-    except urllib.error.HTTPError as exc:
-        # Log provider response for diagnosis, but never log the API key.
-        detail=exc.read(1000).decode("utf-8","replace")
-        app.logger.error("Resend rejected email (HTTP %s): %s", exc.code, detail)
-        return False
-    except Exception:
-        app.logger.exception("Could not send account email through Resend")
-        return False
+    """Send account email using the configured Gmail SMTP settings; Resend is an optional fallback."""
+    mail_user = os.environ.get("MAIL_USERNAME", "").strip()
+    mail_password = os.environ.get("MAIL_PASSWORD", "").strip().replace(" ", "")
+    mail_host = os.environ.get("MAIL_SERVER", "smtp.gmail.com").strip().lower().rstrip(".")
+    # Correct the common typo that appeared in the deployment settings.
+    if mail_host in {"stmp.gmail.com", "stmp.gmail.com."}:
+        mail_host = "smtp.gmail.com"
+    mail_port = int(os.environ.get("MAIL_PORT", "587").strip() or "587")
+    sender = os.environ.get("MAIL_FROM", "").strip() or mail_user
+
+    if mail_user and mail_password and sender:
+        try:
+            message = EmailMessage()
+            message["Subject"] = subject
+            message["From"] = sender
+            message["To"] = to_email
+            message.set_content(body)
+            with smtplib.SMTP(mail_host, mail_port, timeout=25) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(mail_user, mail_password)
+                smtp.send_message(message)
+            app.logger.info("Account email sent through SMTP.")
+            return True
+        except Exception:
+            app.logger.exception("SMTP email delivery failed; checking optional Resend fallback.")
+
+    # Optional fallback for deployments that also configure Resend.
+    api_key = os.environ.get("RESEND_API_KEY", "").strip()
+    resend_sender = os.environ.get("RESEND_FROM", "").strip()
+    if api_key and resend_sender:
+        payload = json.dumps({"from": resend_sender, "to": [to_email],
+                              "subject": subject, "text": body}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.resend.com/emails", data=payload,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                if 200 <= response.status < 300:
+                    app.logger.info("Account email accepted by Resend fallback.")
+                    return True
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(1000).decode("utf-8", "replace")
+            app.logger.error("Resend rejected email (HTTP %s): %s", exc.code, detail)
+        except Exception:
+            app.logger.exception("Resend fallback failed.")
+
+    if not (mail_user and mail_password):
+        app.logger.error("Email is not configured: set MAIL_USERNAME and MAIL_PASSWORD in Render.")
+    return False
 
 def create_email_token(user_id,purpose,minutes=60):
     token=secrets.token_urlsafe(32); digest=__import__('hashlib').sha256(token.encode()).hexdigest()
@@ -301,7 +319,7 @@ def register():
                 link=url_for("verify_email",token=token,_external=True)
                 sent=send_account_email(email,"تأكيد بريدك في متبايناتي",f"مرحبًا {username}\nلتأكيد بريدك الإلكتروني افتحي الرابط التالي خلال 24 ساعة:\n{link}\nإذا لم تنشئي الحساب فتجاهلي الرسالة.")
                 if sent: flash("أرسلنا رابط التحقق إلى بريدك الإلكتروني. افتحيه قبل تسجيل الدخول.","success")
-                else: flash("تم إنشاء الحساب، لكن إرسال التحقق غير مفعّل بعد. على مالكة الموقع ضبط إعدادات البريد في Render ثم إعادة إرسال رسالة التحقق.","warning")
+                else: flash("تم إنشاء حسابك، لكن تعذّر إرسال رسالة التحقق الآن. حاولي طلب رابط جديد من خيار إعادة إرسال التحقق.","warning")
                 return redirect(url_for("login"))
             except sqlite3.IntegrityError: flash("اسم المستخدم أو البريد مستخدم بالفعل.","danger")
     return render_template("register.html")
@@ -329,7 +347,7 @@ def resend_verification():
             if sent:
                 flash("تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.","success")
             else:
-                flash("تعذر إرسال الرسالة حاليًا. راجعي إعدادات خدمة البريد في Render.","danger")
+                flash("تعذّر إرسال رسالة التحقق الآن. حاولي مرة أخرى لاحقًا.","warning")
         else:
             flash("إذا كان البريد مسجلًا وغير مؤكد، يمكنك طلب رابط تحقق جديد.","success")
     return render_template("email_form.html",mode="verify")

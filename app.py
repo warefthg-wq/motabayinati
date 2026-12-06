@@ -1,5 +1,5 @@
 
-import os, sqlite3, random, secrets, re, smtplib, ssl, base64, io
+import os, sqlite3, random, secrets, re, base64, io, json, urllib.request, urllib.error
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, session, flash, g
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -244,19 +244,39 @@ def index():
     return render_template("index.html", lessons=LESSONS, total_questions=len(QUESTIONS))
 
 def send_account_email(to_email, subject, body):
-    host=os.environ.get("MAIL_SERVER"); port=int(os.environ.get("MAIL_PORT","587"))
-    username=os.environ.get("MAIL_USERNAME"); password=os.environ.get("MAIL_PASSWORD")
-    sender=os.environ.get("MAIL_FROM",username or "")
-    if not all([host, username, password, sender]):
-        app.logger.warning("Email is not configured; set MAIL_SERVER, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD and MAIL_FROM.")
+    """Send account email through Resend HTTPS API (works without SMTP ports)."""
+    api_key=os.environ.get("RESEND_API_KEY","").strip()
+    sender=os.environ.get("RESEND_FROM","").strip()
+    if not api_key or not sender:
+        app.logger.warning("Email is not configured; set RESEND_API_KEY and RESEND_FROM in Render.")
         return False
-    msg=EmailMessage(); msg["Subject"]=subject; msg["From"]=sender; msg["To"]=to_email; msg.set_content(body)
+    payload=json.dumps({
+        "from": sender,
+        "to": [to_email],
+        "subject": subject,
+        "text": body
+    }).encode("utf-8")
+    req=urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=payload,
+        headers={"Authorization": f"Bearer {api_key}",
+                 "Content-Type": "application/json"},
+        method="POST"
+    )
     try:
-        with smtplib.SMTP(host,port,timeout=20) as server:
-            server.starttls(context=ssl.create_default_context()); server.login(username,password); server.send_message(msg)
-        return True
+        with urllib.request.urlopen(req, timeout=20) as response:
+            if 200 <= response.status < 300:
+                app.logger.info("Account email accepted by Resend.")
+                return True
+            app.logger.error("Resend returned HTTP %s", response.status)
+            return False
+    except urllib.error.HTTPError as exc:
+        # Log provider response for diagnosis, but never log the API key.
+        detail=exc.read(1000).decode("utf-8","replace")
+        app.logger.error("Resend rejected email (HTTP %s): %s", exc.code, detail)
+        return False
     except Exception:
-        app.logger.exception("Could not send account email")
+        app.logger.exception("Could not send account email through Resend")
         return False
 
 def create_email_token(user_id,purpose,minutes=60):
@@ -303,10 +323,17 @@ def resend_verification():
         email=request.form.get("email","").strip().lower()
         u=db().execute("SELECT * FROM users WHERE lower(email)=? AND email_verified=0",(email,)).fetchone()
         if u:
-            token=create_email_token(u["id"],"verify",24*60); link=url_for("verify_email",token=token,_external=True)
-            send_account_email(email,"رابط تأكيد متبايناتي",f"لتأكيد بريدك افتحي الرابط خلال 24 ساعة:\n{link}")
-        flash("إذا كان البريد مسجلًا وغير مؤكد، فسيصلك رابط جديد عند تفعيل خدمة البريد.","success")
+            token=create_email_token(u["id"],"verify",24*60)
+            link=url_for("verify_email",token=token,_external=True)
+            sent=send_account_email(email,"رابط تأكيد متبايناتي",f"لتأكيد بريدك افتحي الرابط خلال 24 ساعة:\\n{link}")
+            if sent:
+                flash("تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني.","success")
+            else:
+                flash("تعذر إرسال الرسالة حاليًا. راجعي إعدادات خدمة البريد في Render.","danger")
+        else:
+            flash("إذا كان البريد مسجلًا وغير مؤكد، يمكنك طلب رابط تحقق جديد.","success")
     return render_template("email_form.html",mode="verify")
+
 
 @app.route("/login", methods=["GET","POST"])
 def login():
@@ -326,12 +353,20 @@ def login():
 @app.route("/forgot-password", methods=["GET","POST"])
 def forgot_password():
     if request.method=="POST":
-        email=request.form.get("email","").strip().lower(); u=db().execute("SELECT * FROM users WHERE lower(email)=? AND email_verified=1",(email,)).fetchone()
+        email=request.form.get("email","").strip().lower()
+        u=db().execute("SELECT * FROM users WHERE lower(email)=? AND email_verified=1",(email,)).fetchone()
         if u:
-            token=create_email_token(u["id"],"reset",30); link=url_for("reset_password",token=token,_external=True)
-            send_account_email(email,"إعادة تعيين كلمة مرور متبايناتي",f"لإنشاء كلمة مرور جديدة خلال 30 دقيقة افتحي الرابط:\n{link}\nإذا لم تطلبي ذلك فتجاهلي الرسالة.")
-        flash("إذا كان البريد مرتبطًا بحساب مؤكد، فستصلك رسالة إعادة التعيين عند تفعيل خدمة البريد.","success")
+            token=create_email_token(u["id"],"reset",30)
+            link=url_for("reset_password",token=token,_external=True)
+            sent=send_account_email(email,"إعادة تعيين كلمة مرور متبايناتي",f"لإنشاء كلمة مرور جديدة خلال 30 دقيقة افتحي الرابط:\\n{link}\\nإذا لم تطلبي ذلك فتجاهلي الرسالة.")
+            if sent:
+                flash("أرسلنا رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.","success")
+            else:
+                flash("تعذر إرسال الرسالة حاليًا. راجعي إعدادات خدمة البريد في Render.","danger")
+        else:
+            flash("إذا كان البريد مرتبطًا بحساب مؤكد، فستظهر لك رسالة عند طلب إعادة التعيين.","success")
     return render_template("email_form.html",mode="reset")
+
 
 @app.route("/reset-password/<token>", methods=["GET","POST"])
 def reset_password(token):

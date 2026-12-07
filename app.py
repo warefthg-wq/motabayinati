@@ -135,8 +135,17 @@ def level_for(xp):
 def login_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
+        if not session.get("user_id") and not session.get("guest"):
+            flash("سجّلي الدخول أو اختاري الدخول كضيف للمتابعة.", "warning")
+            return redirect(url_for("login"))
+        return fn(*args, **kwargs)
+    return wrapper
+
+def account_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
         if not session.get("user_id"):
-            flash("سجّلي الدخول أولًا للمتابعة.", "warning")
+            flash("هذه الخاصية تتطلب حسابًا مسجلًا.", "warning")
             return redirect(url_for("login"))
         return fn(*args, **kwargs)
     return wrapper
@@ -148,7 +157,7 @@ def current_user():
 @app.context_processor
 def inject_user():
     u = current_user()
-    return {"user":u, "level_for":level_for}
+    return {"user":u, "level_for":level_for, "is_guest":bool(session.get("guest"))}
 
 def build_questions():
     """Generate 2,100 distinct practice questions aligned to the seven chapter-four sections."""
@@ -353,6 +362,13 @@ def resend_verification():
     return render_template("email_form.html",mode="verify")
 
 
+@app.route("/guest")
+def guest_login():
+    # Guest sessions are separate from registered accounts and store no personal data.
+    session.clear()
+    session["guest"] = True
+    return redirect(url_for("dashboard"))
+
 @app.route("/login", methods=["GET","POST"])
 def login():
     if request.method=="POST":
@@ -363,6 +379,7 @@ def login():
             if not u["email_verified"]:
                 flash("أكدي بريدك الإلكتروني أولًا. يمكنك طلب رابط تحقق جديد.","warning")
                 return redirect(url_for("resend_verification"))
+            session.clear()
             session["user_id"]=u["id"]
             return redirect(url_for("dashboard"))
         flash("بيانات الدخول غير صحيحة.","danger")
@@ -410,8 +427,11 @@ def logout():
 @login_required
 def dashboard():
     u=current_user()
-    done=db().execute("SELECT COUNT(*) n FROM attempts WHERE user_id=?",(u["id"],)).fetchone()["n"]
-    correct=db().execute("SELECT COUNT(*) n FROM attempts WHERE user_id=? AND correct=1",(u["id"],)).fetchone()["n"]
+    if u:
+        done=db().execute("SELECT COUNT(*) n FROM attempts WHERE user_id=?",(u["id"],)).fetchone()["n"]
+        correct=db().execute("SELECT COUNT(*) n FROM attempts WHERE user_id=? AND correct=1",(u["id"],)).fetchone()["n"]
+    else:
+        done=correct=0
     return render_template("dashboard.html", done=done, correct=correct, lessons=LESSONS)
 
 @app.route("/lesson/<int:lesson_id>")
@@ -427,11 +447,15 @@ def quiz():
     difficulty=request.args.get("difficulty","beginner")
     if difficulty not in ("beginner","intermediate","advanced"): difficulty="beginner"
     pool=[q for q in QUESTIONS if (lesson is None or q["lesson"]==lesson) and q["difficulty"]==difficulty]
-    asked=db().execute("SELECT question_id FROM attempts WHERE user_id=?",(session["user_id"],)).fetchall()
-    seen={r["question_id"] for r in asked}; fresh=[q for q in pool if q["id"] not in seen]
-    if not fresh:
-        flash("أنهيتِ جميع أسئلة هذا المستوى! اختاري مستوى آخر أو راجعي تقدمك.","success")
-        return redirect(url_for("dashboard"))
+    if session.get("guest"):
+        # Guests can practise repeatedly; their attempts are intentionally not saved.
+        fresh=pool
+    else:
+        asked=db().execute("SELECT question_id FROM attempts WHERE user_id=?",(session["user_id"],)).fetchall()
+        seen={r["question_id"] for r in asked}; fresh=[q for q in pool if q["id"] not in seen]
+        if not fresh:
+            flash("أنهيتِ جميع أسئلة هذا المستوى! اختاري مستوى آخر أو راجعي تقدمك.","success")
+            return redirect(url_for("dashboard"))
     q=dict(random.choice(fresh))
     q["difficulty"]=difficulty
     if q["choices"]:
@@ -447,15 +471,17 @@ def answer():
     if not q: return redirect(url_for("quiz"))
     correct=(response.casefold()==q["answer"].casefold())
     u=current_user()
+    if session.get("guest"):
+        return render_template("result.html", q=q, response=response, correct=correct, earned=0, guest_result=True)
     existing=db().execute("SELECT id FROM attempts WHERE user_id=? AND question_id=?",(u["id"],qid)).fetchone()
     if not existing:
         db().execute("INSERT INTO attempts(user_id,question_id,correct) VALUES(?,?,?)",(u["id"],qid,int(correct)))
         if correct: db().execute("UPDATE users SET xp=xp+10 WHERE id=?",(u["id"],))
         db().commit()
-    return render_template("result.html", q=q, response=response, correct=correct, earned=(10 if correct and not existing else 0))
+    return render_template("result.html", q=q, response=response, correct=correct, earned=(10 if correct and not existing else 0), guest_result=False)
 
 @app.route("/profile", methods=["GET","POST"])
-@login_required
+@account_required
 def profile():
     u=current_user()
     if request.method=="POST":
@@ -516,7 +542,7 @@ def comments():
     return render_template("comments.html", comments=rows)
 
 @app.route("/comments/<int:comment_id>/delete", methods=["POST"])
-@login_required
+@account_required
 def delete_comment(comment_id):
     comment = db().execute("SELECT user_id FROM comments WHERE id=?", (comment_id,)).fetchone()
     if not comment:
